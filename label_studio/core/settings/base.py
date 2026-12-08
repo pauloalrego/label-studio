@@ -827,6 +827,9 @@ USER_SERIALIZER_UPDATE = 'users.serializers.BaseUserSerializerUpdate'
 # credential and privilege actions on a cookie session, and the per-edition hooks
 STEP_UP_MAX_AGE_SECONDS = int(get_env('STEP_UP_MAX_AGE_SECONDS', 300))
 STEP_UP_METHOD = 'users.step_up.step_up_method'
+if OIDC_ENABLED:
+    # Users linked to the provider step up by signing in there again, never with a stale local password
+    STEP_UP_METHOD = 'oidc_login.step_up.step_up_method'
 STEP_UP_CHECK_PASSWORD = 'users.step_up.check_password'
 STEP_UP_REAUTHENTICATE_URL = 'users.step_up.reauthenticate_url'
 ANNOTATOR_REVIEWER_FIREWALL = 'users.firewall.AnnotatorReviewerFirewall'
