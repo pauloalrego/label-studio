@@ -16,7 +16,8 @@
   <div class="form-wrapper">
     <h2>Log in</h2>
     {% if settings.OIDC_ENABLED %}
-      <a href="{% url 'oidc-start' %}?next={{ next }}" class="lsf-button-ls lsf-button-ls_look_primary">
+      <a href="{% url 'oidc-start' %}?next={{ next }}{% if request.GET.reauth == '1' %}&reauth=1{% endif %}"
+         class="lsf-button-ls lsf-button-ls_look_primary">
         Entrar com {{ settings.OIDC_PROVIDER_NAME }}</a>
     {% endif %}
     {% if show_password_form or not settings.OIDC_ENABLED %}

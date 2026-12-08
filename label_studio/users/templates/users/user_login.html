@@ -2,7 +2,8 @@
 
 {% block user_content %}
   {% if settings.OIDC_ENABLED %}
-    <p><a href="{% url 'oidc-start' %}?next={{ next }}" class="lsf-button-ls lsf-button-ls_look_primary">
+    <p><a href="{% url 'oidc-start' %}?next={{ next }}{% if request.GET.reauth == '1' %}&reauth=1{% endif %}"
+       class="lsf-button-ls lsf-button-ls_look_primary">
          Entrar com {{ settings.OIDC_PROVIDER_NAME }}</a></p>
   {% endif %}
   {% if show_password_form or not settings.OIDC_ENABLED %}

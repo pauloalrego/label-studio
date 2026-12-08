@@ -1,6 +1,7 @@
 """OIDC login routes: authorization-code start and callback, plus the superuser emergency password route."""
 
 import logging
+import time
 from typing import Any, Dict, Optional
 from urllib.parse import quote
 
@@ -22,10 +23,14 @@ from organizations.models import Organization
 from requests import RequestException
 from users.functions import login
 from users.models import User
+from users.step_up import mark_federated_login, record_step_up
 
 logger = logging.getLogger(__name__)
 
 NEXT_SESSION_KEY = 'oidc_next'
+REAUTH_SESSION_KEY = 'oidc_reauth_started_at'
+# Tolerated clock skew between the IdP and Label Studio when comparing auth_time to the reauth start.
+REAUTH_CLOCK_SKEW_SECONDS = 60
 PROVIDER_ERROR = 'provider_error'
 LOGIN_BACKEND = 'django.contrib.auth.backends.ModelBackend'
 NEW_UI_LOGIN_FLAG = 'fflag_feat_front_lsdv_e_297_increase_oss_to_enterprise_adoption_short'
@@ -91,8 +96,15 @@ def oidc_start(request: HttpRequest) -> HttpResponse:
         return redirect(next_url)
 
     request.session[NEXT_SESSION_KEY] = next_url
+    extra_params: Dict[str, Any] = {}
+    if request.GET.get('reauth') == '1':
+        # Step-up (users/step_up.py): ask the IdP to check credentials again instead of reusing its session.
+        extra_params = {'prompt': 'login', 'max_age': 0}
+        request.session[REAUTH_SESSION_KEY] = int(time.time())
+    else:
+        request.session.pop(REAUTH_SESSION_KEY, None)
     try:
-        return get_client().authorize_redirect(request, _callback_uri(request))
+        return get_client().authorize_redirect(request, _callback_uri(request), **extra_params)
     except _PROVIDER_FAILURES as exc:
         logger.warning('OIDC: could not start the login: %s', type(exc).__name__)
         return render_refusal(request, PROVIDER_ERROR)
@@ -103,6 +115,8 @@ def oidc_callback(request: HttpRequest) -> HttpResponse:
     """Validate the provider response, resolve the local user and open a session."""
     _ensure_enabled()
     next_url = _safe_next(request, request.session.pop(NEXT_SESSION_KEY, None))
+    # Popped first so that no exit path (refusal, provider error, success) leaves it behind.
+    reauth_started_at = request.session.pop(REAUTH_SESSION_KEY, None)
 
     provider_error = request.GET.get('error')
     if provider_error:
@@ -126,8 +140,28 @@ def oidc_callback(request: HttpRequest) -> HttpResponse:
     except LoginRefused as exc:
         return render_refusal(request, exc.code)
 
+    # The IdP may have reused its own session: the sign-in is a step-up only when verified below.
+    mark_federated_login(request)
     login(request, user, backend=LOGIN_BACKEND)
+    if _idp_rechecked_credentials(claims, reauth_started_at):
+        record_step_up(request)
+    else:
+        logger.info('OIDC: sign-in not recorded as a step-up (reauth requested: %s)', reauth_started_at is not None)
     return redirect(next_url)
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _idp_rechecked_credentials(claims: Dict[str, Any], reauth_started_at: Any) -> bool:
+    """Fail closed: True only for a reauth request whose validated ID token shows a sign-in after it started."""
+    if not _is_int(reauth_started_at):
+        return False
+    auth_time = claims.get('auth_time')
+    if not _is_int(auth_time):
+        return False
+    return auth_time >= reauth_started_at - REAUTH_CLOCK_SKEW_SECONDS
 
 
 def _ensure_active_organization(user: User) -> None:

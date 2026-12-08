@@ -149,7 +149,7 @@ def test_login_page_unchanged_when_oidc_off(oidc_on, ui_flag: bool) -> None:
 
 
 def test_oidc_sign_in_through_login_page_satisfies_step_up(oidc_on) -> None:
-    """`user_reauthenticate` sends SSO users to /user/login/; the OIDC button there records a fresh step-up proof."""
+    """`user_reauthenticate` sends SSO users to /user/login/; signing in again there with OIDC records a step-up."""
     oidc_on.OIDC_REQUIRED_GROUP = 'labelers'
     oidc_on.OIDC_ASSUME_EMAIL_VERIFIED = False
     claims = {'sub': 'sub-1', 'email': 'alice@example.com', 'email_verified': True, 'groups': ['labelers']}
@@ -163,14 +163,15 @@ def test_oidc_sign_in_through_login_page_satisfies_step_up(oidc_on) -> None:
     assert step_up_method(user) == METHOD_REAUTHENTICATE
 
     reauth = client.get('/user/reauthenticate/?next=/projects/')
-    assert reauth['Location'] == f'{LOGIN_URL}?next=/projects/'
+    assert reauth['Location'] == f'{LOGIN_URL}?next=/projects/&reauth=1'
     assert SESSION_KEY not in client.session
     login_page = client.get(reauth['Location']).content.decode()
-    assert 'href="/auth/oidc/?next=/projects/"' in login_page
+    assert 'href="/auth/oidc/?next=/projects/&reauth=1"' in login_page
 
     before = int(time.time())
-    with mock.patch('oidc_login.views.get_client', return_value=FakeClient(claims)):
-        client.get(f'{START_URL}?next=/projects/')
+    fresh_claims = {**claims, 'auth_time': before}
+    with mock.patch('oidc_login.views.get_client', return_value=FakeClient(fresh_claims)):
+        client.get(f'{START_URL}?next=/projects/&reauth=1')
         response = client.get(CALLBACK_URL)
 
     assert response['Location'] == '/projects/'

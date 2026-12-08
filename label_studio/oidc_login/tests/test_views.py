@@ -27,9 +27,11 @@ class FakeClient:
         self.claims = claims or {}
         self.error = error
         self.redirect_uri: Optional[str] = None
+        self.authorize_kwargs: Optional[Dict[str, Any]] = None
 
-    def authorize_redirect(self, request: HttpRequest, redirect_uri: str) -> HttpResponseRedirect:
+    def authorize_redirect(self, request: HttpRequest, redirect_uri: str, **kwargs: Any) -> HttpResponseRedirect:
         self.redirect_uri = redirect_uri
+        self.authorize_kwargs = kwargs
         return HttpResponseRedirect(PROVIDER_URL)
 
     def authorize_access_token(self, request: HttpRequest) -> Dict[str, Any]:
