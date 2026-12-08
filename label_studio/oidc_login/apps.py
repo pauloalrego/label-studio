@@ -16,4 +16,6 @@ class OidcLoginConfig(AppConfig):
         if not settings.OIDC_REQUIRED_GROUP:
             logger.warning('OIDC login is enabled but OIDC_REQUIRED_GROUP is empty: any provider user can sign in')
         if not settings.OIDC_LEGACY_LOGIN:
-            logger.warning('OIDC login is enabled and OIDC_LEGACY_LOGIN is off: superusers can only sign in through OIDC')
+            logger.warning(
+                'OIDC login is enabled and OIDC_LEGACY_LOGIN is off: superusers can only sign in through OIDC'
+            )

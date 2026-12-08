@@ -576,6 +576,24 @@
         "decorators": ""
     },
     {
+        "url": "/auth/oidc/",
+        "module": "oidc_login.views.oidc_start",
+        "name": "oidc-start",
+        "decorators": ""
+    },
+    {
+        "url": "/auth/oidc/callback/",
+        "module": "oidc_login.views.oidc_callback",
+        "name": "oidc-callback",
+        "decorators": ""
+    },
+    {
+        "url": "/user/login/legacy/",
+        "module": "oidc_login.views.legacy_login",
+        "name": "user-login-legacy",
+        "decorators": ""
+    },
+    {
         "url": "/api/tasks/",
         "module": "tasks.api.TaskListAPI",
         "name": "tasks:api:task-list",
