@@ -5,9 +5,11 @@ from typing import Any, Iterator
 from unittest import mock
 
 import pytest
+from django.conf import settings as django_settings
 from django.contrib.auth import SESSION_KEY
 from django.test import Client
 from oidc_login.tests.test_views import CALLBACK_URL, START_URL, FakeClient
+from organizations.models import OrganizationMember
 from organizations.tests.factories import OrganizationFactory
 from users.forms import INVALID_USER_ERROR
 from users.models import User
@@ -54,9 +56,17 @@ def ui_flag(request) -> Iterator[bool]:
         patch.stop()
 
 
-def _post(client: Client, user: User, password: str = PASSWORD, next_url: str = '') -> Any:
+# Any well-formed secret works: CSRF compares the cookie with the submitted token
+CSRF_SECRET = 'a' * 32
+
+
+def _post(client: Client, user: User, password: str = PASSWORD, next_url: str = '', csrf: bool = True) -> Any:
     url = f'{LEGACY_URL}?next={next_url}' if next_url else LEGACY_URL
-    return client.post(url, {'email': user.email, 'password': password, 'persist_session': 'on'})
+    data = {'email': user.email, 'password': password, 'persist_session': 'on'}
+    if csrf:
+        client.cookies[django_settings.CSRF_COOKIE_NAME] = CSRF_SECRET
+        data['csrfmiddlewaretoken'] = CSRF_SECRET
+    return client.post(url, data)
 
 
 def test_legacy_route_is_404_when_legacy_login_off(oidc_on) -> None:
@@ -177,3 +187,65 @@ def test_oidc_sign_in_through_login_page_satisfies_step_up(oidc_on) -> None:
     assert response['Location'] == '/projects/'
     assert client.session[SESSION_KEY] == str(user.pk)
     assert client.session[STEP_UP_SESSION_KEY] >= before
+
+
+# --- CSRF (the emergency route is a password form: it must not be cross-site postable) -------------
+
+
+@pytest.mark.parametrize('enforce', [True, False], ids=['enforcing-client', 'default-client'])
+def test_legacy_post_without_csrf_token_is_forbidden(oidc_on, enforce: bool) -> None:
+    """Enforced whatever USE_ENFORCE_CSRF_CHECKS or the test client says."""
+    superuser = _user(is_staff=True, is_superuser=True)
+    client = Client(enforce_csrf_checks=enforce)
+
+    response = _post(client, superuser, csrf=False)
+
+    assert response.status_code == 403
+    assert SESSION_KEY not in client.session
+
+
+def test_legacy_post_with_csrf_token_logs_in(oidc_on) -> None:
+    superuser = _user(is_staff=True, is_superuser=True)
+    client = Client(enforce_csrf_checks=True)
+    page = client.get(LEGACY_URL)
+    assert page.status_code == 200
+    token = client.cookies[django_settings.CSRF_COOKIE_NAME].value
+
+    response = client.post(
+        LEGACY_URL,
+        {'email': superuser.email, 'password': PASSWORD, 'persist_session': 'on', 'csrfmiddlewaretoken': token},
+    )
+
+    assert response.status_code == 302
+    assert client.session[SESSION_KEY] == str(superuser.pk)
+
+
+# --- defense in depth ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('fields', [{}, {'is_staff': True}], ids=['normal', 'staff'])
+def test_custom_user_auth_returning_non_superuser_is_refused(oidc_on, fields: dict) -> None:
+    """A custom ``USER_AUTH`` (or login form) bypasses ``PasswordGuardBackend``; the route still admits only superusers."""
+    user = _user(**fields)
+    oidc_on.USER_AUTH = lambda user_model, email, password: user
+    client = Client()
+
+    response = _post(client, user)
+
+    assert response.status_code == 200
+    assert INVALID_USER_ERROR in response.content.decode().replace('&#x27;', "'")
+    assert SESSION_KEY not in client.session
+
+
+def test_superuser_without_organization_logs_in_without_500(oidc_on) -> None:
+    superuser = UserFactory(is_staff=True, is_superuser=True)
+    superuser.save()
+    assert not OrganizationMember.objects.filter(user=superuser).exists()
+    client = Client()
+
+    response = _post(client, superuser, next_url='/projects/')
+
+    assert response.status_code == 302
+    assert client.session[SESSION_KEY] == str(superuser.pk)
+    superuser.refresh_from_db()
+    assert superuser.active_organization_id is None

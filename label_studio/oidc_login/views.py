@@ -21,6 +21,7 @@ from oidc_login.config import get_config
 from oidc_login.resolver import LoginRefused, resolve_user
 from organizations.models import Organization
 from requests import RequestException
+from users.forms import INVALID_USER_ERROR
 from users.functions import login
 from users.models import User
 from users.step_up import mark_federated_login, record_step_up
@@ -190,8 +191,11 @@ def legacy_login(request: HttpRequest) -> HttpResponse:
     form = login_form()
     if request.method == 'POST':
         form = login_form(request.POST)
-        if form.is_valid():
+        if form.is_valid() and _is_superuser(form.cleaned_data.get('user')):
             return _open_legacy_session(request, form.cleaned_data, next_url)
+        if not form.errors:
+            # A custom USER_AUTH or login form may bypass PasswordGuardBackend: same generic error, no session
+            form.add_error(None, INVALID_USER_ERROR)
         logger.info('Legacy password login refused')
 
     template = 'users/new-ui/user_login.html' if flag_set(NEW_UI_LOGIN_FLAG) else 'users/user_login.html'
@@ -204,6 +208,14 @@ def legacy_login(request: HttpRequest) -> HttpResponse:
     return render(request, template, context)
 
 
+# Not @enforce_csrf_checks: like `users.views.logout`, the check must not depend on USE_ENFORCE_CSRF_CHECKS
+legacy_login._dont_enforce_csrf_checks = False
+
+
+def _is_superuser(user: Any) -> bool:
+    return isinstance(user, User) and user.is_active and user.is_superuser
+
+
 def _open_legacy_session(request: HttpRequest, cleaned_data: Dict[str, Any], next_url: str) -> HttpResponse:
     """Mirror ``user_login``: open the session, honor "keep me logged in", pick the active organization."""
     user = cleaned_data['user']
@@ -213,6 +225,12 @@ def _open_legacy_session(request: HttpRequest, cleaned_data: Dict[str, Any], nex
         # Set the session to expire when the browser is closed
         request.session['keep_me_logged_in'] = False
         request.session.set_expiry(0)
-    user.active_organization_id = Organization.find_by_user(user).pk
+    try:
+        organization = Organization.find_by_user(user)
+    except ValueError:
+        # A superuser without any membership can still reach /admin/ to repair the instance
+        logger.warning('Legacy login: superuser id=%s has no organization; no active organization set', user.pk)
+        return redirect(next_url)
+    user.active_organization_id = organization.pk
     user.save(update_fields=['active_organization'])
     return redirect(next_url)
