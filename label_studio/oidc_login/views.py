@@ -1,16 +1,19 @@
-"""OIDC login routes: start the authorization-code flow and handle the provider callback."""
+"""OIDC login routes: authorization-code start and callback, plus the superuser emergency password route."""
 
 import logging
-from typing import Optional
+from typing import Any, Dict, Optional
+from urllib.parse import quote
 
 from authlib.common.errors import AuthlibBaseError
+from core.feature_flags import flag_set
+from core.utils.common import load_func
 from django.conf import settings
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext_lazy as _
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_http_methods
 from joserfc.errors import JoseError
 from oidc_login.client import get_client
 from oidc_login.config import get_config
@@ -25,6 +28,7 @@ logger = logging.getLogger(__name__)
 NEXT_SESSION_KEY = 'oidc_next'
 PROVIDER_ERROR = 'provider_error'
 LOGIN_BACKEND = 'django.contrib.auth.backends.ModelBackend'
+NEW_UI_LOGIN_FLAG = 'fflag_feat_front_lsdv_e_297_increase_oss_to_enterprise_adoption_short'
 
 # authlib raises OAuthError (and subclasses such as MismatchingStateError) for protocol failures, joserfc errors
 # for a bad ID-token signature, and requests errors when the provider cannot be reached.
@@ -136,3 +140,45 @@ def _ensure_active_organization(user: User) -> None:
         raise LoginRefused('no_organization') from None
     user.active_organization_id = organization.pk
     user.save(update_fields=['active_organization'])
+
+
+@require_http_methods(['GET', 'POST'])
+def legacy_login(request: HttpRequest) -> HttpResponse:
+    """Emergency password login while OIDC is on; ``PasswordGuardBackend`` admits only superusers here."""
+    _ensure_enabled()
+    if not get_config().legacy_login:
+        raise Http404()
+    next_url = _safe_next(request, request.GET.get('next'))
+    if request.user.is_authenticated:
+        return redirect(next_url)
+
+    login_form = load_func(settings.USER_LOGIN_FORM)
+    form = login_form()
+    if request.method == 'POST':
+        form = login_form(request.POST)
+        if form.is_valid():
+            return _open_legacy_session(request, form.cleaned_data, next_url)
+        logger.info('Legacy password login refused')
+
+    template = 'users/new-ui/user_login.html' if flag_set(NEW_UI_LOGIN_FLAG) else 'users/user_login.html'
+    context = {
+        'form': form,
+        'next': quote(next_url),
+        'login_action': reverse('user-login-legacy'),
+        'show_password_form': True,
+    }
+    return render(request, template, context)
+
+
+def _open_legacy_session(request: HttpRequest, cleaned_data: Dict[str, Any], next_url: str) -> HttpResponse:
+    """Mirror ``user_login``: open the session, honor "keep me logged in", pick the active organization."""
+    user = cleaned_data['user']
+    login(request, user, backend=LOGIN_BACKEND)
+    logger.warning('Legacy password login used by superuser id=%s while OIDC is enabled', user.pk)
+    if cleaned_data['persist_session'] is not True:
+        # Set the session to expire when the browser is closed
+        request.session['keep_me_logged_in'] = False
+        request.session.set_expiry(0)
+    user.active_organization_id = Organization.find_by_user(user).pk
+    user.save(update_fields=['active_organization'])
+    return redirect(next_url)

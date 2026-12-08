@@ -15,7 +15,13 @@
 {% block user_content %}
   <div class="form-wrapper">
     <h2>Log in</h2>
-    <form id="login-form" action="{% url 'user-login' %}?next={{ next }}" method="post">
+    {% if settings.OIDC_ENABLED %}
+      <a href="{% url 'oidc-start' %}?next={{ next }}" class="lsf-button-ls lsf-button-ls_look_primary">
+        Entrar com {{ settings.OIDC_PROVIDER_NAME }}</a>
+    {% endif %}
+    {% if show_password_form or not settings.OIDC_ENABLED %}
+    {% url 'user-login' as default_login_action %}
+    <form id="login-form" action="{{ login_action|default:default_login_action }}?next={{ next }}" method="post">
       {% csrf_token %}
       <div class="input-wrapper">
         <label>Email Address</label>
@@ -38,8 +44,9 @@
       </div>
       <button type="submit" aria-label="Log In" class="login-button">Log in</button>
     </form>
+    {% endif %}
   </div>
-  {% if not settings.DISABLE_SIGNUP_WITHOUT_LINK %}
+  {% if not settings.DISABLE_SIGNUP_WITHOUT_LINK and not settings.OIDC_ENABLED %}
   <div class="text-wrapper">
     <p class="">Don't have an account?</p>
     <a href="{% url 'user-signup' %}{% querystring %}">Sign up</a>

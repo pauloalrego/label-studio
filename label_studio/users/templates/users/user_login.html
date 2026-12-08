@@ -1,7 +1,13 @@
 {% extends 'users/user_base.html' %}
 
 {% block user_content %}
-  <form id="login-form" action="{% url 'user-login' %}?next={{ next }}" method="post">
+  {% if settings.OIDC_ENABLED %}
+    <p><a href="{% url 'oidc-start' %}?next={{ next }}" class="lsf-button-ls lsf-button-ls_look_primary">
+         Entrar com {{ settings.OIDC_PROVIDER_NAME }}</a></p>
+  {% endif %}
+  {% if show_password_form or not settings.OIDC_ENABLED %}
+  {% url 'user-login' as default_login_action %}
+  <form id="login-form" action="{{ login_action|default:default_login_action }}?next={{ next }}" method="post">
     {% csrf_token %}
     <p><input type="text" class="lsf-input-ls" name="email" id="email" placeholder="Email" value="{{ form.data.email }}"></p>
     <p><input type="password" class="lsf-input-ls" name="password" id="password" placeholder="Password"></p>
@@ -18,5 +24,6 @@
     </p>
     <p><button type="submit" aria-label="Log In" class="lsf-button-ls lsf-button-ls_look_primary">Log in</button></p>
   </form>
+  {% endif %}
 
 {% endblock %}
