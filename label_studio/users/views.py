@@ -162,8 +162,11 @@ def user_reauthenticate(request):
     if not url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
         next_url = '/'
     auth.logout(request)
-    # reauth=1 lets a federated login (OIDC) ask the IdP to check credentials again
-    return redirect(f'{reverse("user-login")}?next={quote(next_url)}&reauth=1')
+    login_url = f'{reverse("user-login")}?next={quote(next_url)}'
+    if settings.OIDC_ENABLED:
+        # reauth=1 lets the OIDC login ask the IdP to check credentials again
+        login_url += '&reauth=1'
+    return redirect(login_url)
 
 
 @login_required

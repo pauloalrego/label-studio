@@ -6,6 +6,7 @@ from typing import Any, Dict
 import pytest
 from django.conf import settings as django_settings
 from django.http import HttpRequest
+from django.test import Client
 from oidc_login.tests.test_views import (
     CALLBACK_URL,
     START_URL,
@@ -16,6 +17,7 @@ from oidc_login.tests.test_views import (
     organization,  # noqa: F401 (fixture)
 )
 from users.step_up import SESSION_KEY, is_recently_verified
+from users.tests.factories import UserFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -163,3 +165,21 @@ def test_login_page_without_reauth_does_not_forward_it(client):
 
     assert response.status_code == 200
     assert 'reauth=1' not in response.content.decode()
+
+
+@pytest.mark.parametrize('enabled', [True, False], ids=['oidc-on', 'oidc-off'])
+def test_reauthenticate_forwards_reauth_only_when_oidc_on(oidc_settings, organization, enabled: bool):
+    user = UserFactory(active_organization=organization)
+    client = Client()
+    client.force_login(user, backend='django.contrib.auth.backends.ModelBackend')
+    session = client.session
+    session['last_login'] = time.time()
+    session.save()
+    client.cookies[django_settings.SESSION_COOKIE_NAME] = session.session_key
+    oidc_settings.OIDC_ENABLED = enabled
+
+    response = client.get('/user/reauthenticate/', {'next': '/projects/'})
+
+    assert response.status_code == 302
+    expected = '/user/login/?next=/projects/&reauth=1' if enabled else '/user/login/?next=/projects/'
+    assert response['Location'] == expected

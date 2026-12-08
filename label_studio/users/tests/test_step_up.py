@@ -142,8 +142,8 @@ def test_user_without_password_must_sign_in_again(owner):
 @pytest.mark.parametrize(
     'next_url,expected',
     [
-        ('/projects/?page=2', '/user/login/?next=/projects/%3Fpage%3D2&reauth=1'),
-        ('https://evil.example/', '/user/login/?next=/&reauth=1'),
+        ('/projects/?page=2', '/user/login/?next=/projects/%3Fpage%3D2'),
+        ('https://evil.example/', '/user/login/?next=/'),
     ],
 )
 def test_reauthenticate_signs_out_and_keeps_a_safe_next(owner, next_url, expected):
