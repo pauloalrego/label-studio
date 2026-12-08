@@ -1,7 +1,7 @@
 from unittest import mock
 
 import pytest
-from django.db import IntegrityError
+from django.db import DataError, IntegrityError
 from oidc_login import resolver
 from oidc_login.config import get_config
 from oidc_login.models import OidcIdentity
@@ -275,3 +275,13 @@ def test_rule6_race_on_link_maps_to_identity_conflict():
     with mock.patch.object(OidcIdentity.objects, 'create', side_effect=IntegrityError('oidc_identity_user_provider')):
         assert _refused(_claims()) == 'identity_conflict'
     assert OidcIdentity.objects.count() == 0
+
+
+def test_data_error_on_create_is_refused_and_leaves_no_rows():
+    """An over-long profile value (PostgreSQL raises DataError; SQLite does not enforce length) is a refusal."""
+    users_before = User.objects.count()
+    with mock.patch.object(User.objects, 'create_user', side_effect=DataError('value too long')):
+        assert _refused(_claims(email='bob@example.com', sub='sub-bob')) == 'invalid_profile'
+    assert User.objects.count() == users_before
+    assert OidcIdentity.objects.count() == 0
+

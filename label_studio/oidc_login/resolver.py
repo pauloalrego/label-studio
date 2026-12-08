@@ -3,7 +3,7 @@
 import logging
 from typing import Any, Mapping
 
-from django.db import IntegrityError, transaction
+from django.db import DataError, IntegrityError, transaction
 from oidc_login import organizations
 from oidc_login.claims import email_is_verified, has_required_group, profile_from_claims
 from oidc_login.config import OidcConfig
@@ -40,6 +40,10 @@ def resolve_user(claims: Mapping[str, Any], config: OidcConfig) -> User:
     except IntegrityError:
         logger.warning('OIDC login refused: integrity conflict while linking (provider=%s)', config.provider_id)
         raise LoginRefused('identity_conflict')
+    except DataError:
+        # A claim value does not fit its column (e.g. an over-long email); the transaction rolled back
+        logger.warning('OIDC login refused: profile value rejected by the database (provider=%s)', config.provider_id)
+        raise LoginRefused('invalid_profile')
 
 
 def _resolve(claims: Mapping[str, Any], config: OidcConfig) -> User:

@@ -6,6 +6,7 @@ from unittest import mock
 import pytest
 from authlib.integrations.base_client.errors import MismatchingStateError, OAuthError
 from django.conf import settings as django_settings
+from django.db import DataError
 from django.http import HttpRequest, HttpResponseRedirect
 from oidc_login.models import OidcIdentity
 from organizations.tests.factories import OrganizationFactory
@@ -216,3 +217,13 @@ def test_get_client_uses_discovery_and_pkce():
     assert oidc_client.client_id == 'client'
     assert oidc_client._server_metadata_url == 'https://idp.example.com/.well-known/openid-configuration'
     assert oidc_client.client_kwargs == {'scope': 'openid profile email', 'code_challenge_method': 'S256'}
+
+
+def test_callback_profile_rejected_by_database_is_403_with_message(client, organization):
+    with mock.patch.object(User.objects, 'create_user', side_effect=DataError('value too long')):
+        response = _login_via_oidc(client, FakeClient(_claims()))
+
+    assert response.status_code == 403
+    assert 'cannot store' in response.content.decode()
+    assert '_auth_user_id' not in client.session
+    assert not User.objects.filter(email='alice@example.com').exists()

@@ -54,6 +54,9 @@ REFUSAL_MESSAGES = {
     ),
     'identity_conflict': _('Your account is already linked to a different identity. Ask an administrator for help.'),
     'inactive': _('Your account is disabled. Ask an administrator for help.'),
+    'invalid_profile': _(
+        'The sign-in provider returned account details Label Studio cannot store. Ask an administrator for help.'
+    ),
     'no_organization': _('Your account could not be added to an organization. Ask an administrator for help.'),
     PROVIDER_ERROR: _('We could not complete the sign-in with your provider. Please try again.'),
 }
