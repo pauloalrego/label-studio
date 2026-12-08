@@ -249,3 +249,9 @@ def test_superuser_without_organization_logs_in_without_500(oidc_on) -> None:
     assert client.session[SESSION_KEY] == str(superuser.pk)
     superuser.refresh_from_db()
     assert superuser.active_organization_id is None
+
+
+def test_login_page_forwards_reauth_to_oidc_button(oidc_on, ui_flag: bool) -> None:
+    content = Client().get(f'{LOGIN_URL}?next=/projects/&reauth=1').content.decode()
+
+    assert 'href="/auth/oidc/?next=/projects/&reauth=1"' in content

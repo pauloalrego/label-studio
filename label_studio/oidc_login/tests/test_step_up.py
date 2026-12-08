@@ -4,6 +4,7 @@ import time
 from typing import Any, Dict
 
 import pytest
+from authlib.integrations.base_client.errors import OAuthError
 from django.conf import settings as django_settings
 from django.http import HttpRequest
 from django.test import Client
@@ -183,3 +184,25 @@ def test_reauthenticate_forwards_reauth_only_when_oidc_on(oidc_settings, organiz
     assert response.status_code == 302
     expected = '/user/login/?next=/projects/&reauth=1' if enabled else '/user/login/?next=/projects/'
     assert response['Location'] == expected
+
+
+def test_reauth_key_is_cleared_after_provider_error(client, organization):
+    with _patch_client(FakeClient()):
+        client.get(f'{START_URL}?next=/projects/&reauth=1')
+        assert REAUTH_KEY in client.session
+        response = client.get(f'{CALLBACK_URL}?error=access_denied')
+
+    assert response.status_code == 403
+    assert REAUTH_KEY not in client.session
+    assert '_auth_user_id' not in client.session
+
+
+def test_reauth_key_is_cleared_after_token_failure(client, organization):
+    with _patch_client(FakeClient(error=OAuthError(error='invalid_grant'))):
+        client.get(f'{START_URL}?next=/projects/&reauth=1')
+        assert REAUTH_KEY in client.session
+        response = client.get(CALLBACK_URL)
+
+    assert response.status_code == 403
+    assert REAUTH_KEY not in client.session
+    assert '_auth_user_id' not in client.session

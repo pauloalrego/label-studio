@@ -82,3 +82,38 @@ def test_integrity_error_on_link_maps_to_command_error():
         with pytest.raises(CommandError, match='identity conflict'):
             call_command('oidc_link_user', 'alice@example.com', 'sub-1')
     assert not OidcIdentity.objects.filter(user=user).exists()
+
+
+def test_multiple_case_insensitive_matches_raise():
+    UserFactory(email='alice@example.com')
+    UserFactory(email='Alice@example.com')
+
+    with pytest.raises(CommandError, match='More than one user'):
+        call_command('oidc_link_user', 'alice@example.com', 'sub-1')
+    assert OidcIdentity.objects.count() == 0
+
+
+@pytest.mark.parametrize('sub', ['', '   '], ids=['empty', 'whitespace'])
+def test_empty_subject_raises(sub: str):
+    UserFactory(email='alice@example.com')
+
+    with pytest.raises(CommandError, match='subject must not be empty'):
+        call_command('oidc_link_user', 'alice@example.com', sub)
+    assert OidcIdentity.objects.count() == 0
+
+
+@pytest.mark.parametrize('provider_id', ['', '   '], ids=['empty', 'whitespace'])
+def test_empty_provider_id_raises(provider_id: str):
+    UserFactory(email='alice@example.com')
+
+    with pytest.raises(CommandError, match='provider id must not be empty'):
+        call_command('oidc_link_user', 'alice@example.com', 'sub-1', '--provider-id', provider_id)
+    assert OidcIdentity.objects.count() == 0
+
+
+def test_provider_id_is_trimmed():
+    user = UserFactory(email='alice@example.com')
+
+    call_command('oidc_link_user', 'alice@example.com', 'sub-1', '--provider-id', '  other  ')
+
+    assert OidcIdentity.objects.get(user=user).provider_id == 'other'

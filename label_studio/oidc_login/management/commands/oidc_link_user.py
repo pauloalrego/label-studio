@@ -28,9 +28,11 @@ class Command(BaseCommand):
     def handle(self, *args: Any, **options: Any) -> None:
         email: str = options['email'].strip()
         subject: str = options['sub'].strip()
-        provider_id: str = options['provider_id']
+        provider_id: str = (options['provider_id'] or '').strip()
         if not subject:
             raise CommandError('The OIDC subject must not be empty.')
+        if not provider_id:
+            raise CommandError('The provider id must not be empty.')
 
         users = list(User.objects.filter(email__iexact=email)[:2])
         if not users:
