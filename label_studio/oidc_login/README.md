@@ -5,7 +5,9 @@ authorization code with PKCE (S256). There is no provider-specific code: everyth
 and standard claims.
 
 The feature is **off** unless `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` are all set. With it off,
-Label Studio behaves exactly as before.
+Label Studio behaves exactly as before. Setting only one or two of them is an error: Label Studio refuses to start
+(`ImproperlyConfigured`, naming the missing variables but never the values) instead of silently leaving password
+login open.
 
 Routes:
 
@@ -26,10 +28,28 @@ Routes:
 | `OIDC_PROVIDER_NAME` | `SSO` | Name shown on the login button and the error page |
 | `OIDC_SCOPES` | `openid profile email` | Scopes requested. Add the scope that carries your groups claim if the provider needs one |
 | `OIDC_GROUPS_CLAIM` | `groups` | Claim that lists the user's groups |
-| `OIDC_REQUIRED_GROUP` | (unset) | Group a user must belong to. Unset means no group check and a warning at startup |
+| `OIDC_REQUIRED_GROUP` | (unset) | Group a user must belong to. Unset (or a value that is empty once trimmed and stripped of a leading `/`) means no group check and a warning at startup |
 | `OIDC_PASSWORD_URL` | (unset) | Defined but **unused**: Label Studio's account page has no password-change UI, so no link is rendered |
-| `OIDC_ASSUME_EMAIL_VERIFIED` | `false` | Treat every email as verified when the provider sends no `email_verified` claim |
+| `OIDC_ASSUME_EMAIL_VERIFIED` | `false` | Treat every email as verified when the provider sends no `email_verified` claim. Safe only if users cannot change their own email at the provider (see "Email verification and account takeover") |
 | `OIDC_LEGACY_LOGIN` | `false` | Enables the emergency superuser password login (see below) |
+
+### Claims must be in the ID token
+
+Label Studio reads claims from the validated **ID token only**; it does not call the userinfo endpoint. `email`,
+`email_verified`, the groups claim and `auth_time` must therefore be included in the ID token itself, not only on
+the userinfo endpoint (Authentik: enable including claims in the ID token on the provider; Keycloak: turn on
+"Add to ID token" on each mapper). When they are missing, sign-in is refused with the `not_in_group` or
+`missing_email` page, an existing account is not linked (`unverified_email`), and step-up never succeeds
+(no `auth_time`).
+
+### Email verification and account takeover
+
+An unknown `sub` whose verified email matches an existing local user is linked to that user. Turn on
+`OIDC_ASSUME_EMAIL_VERIFIED=true` only when users **cannot change their own email at the provider** (in Authentik,
+turn self-service email change off in the user settings flow). If they can, a provider user can set a colleague's
+email on their own account, sign in, and be linked to the colleague's not yet linked local account, taking it over
+with all its projects. The same holds for a provider that reports `email_verified: true` for addresses it never
+checked.
 
 The redirect URI is `<HOST>/auth/oidc/callback/`, where `<HOST>` is Label Studio's `HOST` setting
 (`settings.HOSTNAME`) when set, otherwise the URL of the incoming request.
@@ -51,7 +71,8 @@ Who gets in:
 
 What is refused (403 page, nothing is written):
 
-- Not in the required group; no `sub`; no email; unverified email for an existing account.
+- Not in the required group; no `sub`; no email; unverified email for an existing account; a profile value the
+  database cannot store (for example an over-long email).
 - An existing **superuser or staff** account with that email is never linked automatically (see `oidc_link_user`).
 - An inactive account; an account already linked to another subject under the same provider; two local accounts
   whose emails differ only by case; a new user that could not be given an organization.
@@ -60,8 +81,9 @@ What is refused (403 page, nothing is written):
 While OIDC is on:
 
 - `POST /user/login/` and `/user/signup/` are refused (403). The login page shows the SSO button.
-- Password authentication is refused for everyone, including `/admin/login/`, except for superusers when
-  `OIDC_LEGACY_LOGIN` is on (`PasswordGuardBackend`).
+- Password authentication is refused for everyone, including `/admin/login/` and `/api-auth/login/`, except for
+  superusers when `OIDC_LEGACY_LOGIN` is on (`PasswordGuardBackend`; every identifier passed to `authenticate()`
+  must name only superusers).
 - Sessions and API tokens are **not** deprovisioned: removing a user from the group or disabling them at the
   provider does not end an open Label Studio session or invalidate their API tokens. The group check applies at
   the next login. Disable or delete the local user (or revoke tokens) to cut access immediately.
@@ -69,8 +91,12 @@ While OIDC is on:
 
 ### Emergency login and its exposure
 
+**In short: restrict `/user/login/legacy/`, `/admin/login/` and `/api-auth/login/` at the reverse proxy.**
+
 `/user/login/legacy/` accepts email and password, works **only for superusers**, and returns 404 unless
-`OIDC_LEGACY_LOGIN=true`. Each use is logged as a warning.
+`OIDC_LEGACY_LOGIN=true`. It enforces CSRF, re-checks that the authenticated account is a superuser (even with a
+custom `USER_AUTH` or login form), and logs each use as a warning. A superuser without any organization is signed
+in without an active organization (to reach `/admin/` and repair the instance).
 
 Be aware that, while `OIDC_LEGACY_LOGIN` is on, `/admin/login/` and `/api-auth/login/` also accept a superuser
 password (the guard backend lets superuser passwords through everywhere, not only on this route). If Label Studio is
@@ -89,12 +115,21 @@ python label_studio/manage.py oidc_link_user <email> <sub> [--provider-id ID]
 Links an existing user (email matched case-insensitively) to an OIDC `sub`. Use it for superuser and staff accounts.
 It refuses when no or several users match, when the `sub` is already linked, or when the user already has an
 identity for that provider. `--provider-id` defaults to `OIDC_PROVIDER_ID`. Find the `sub` in the provider's user
-record (Authentik: user "UID"/`sub` in the token; Keycloak: the user id).
+record or, more reliably, from an ID token issued for that user. Authentik: copy the `sub` claim from an ID token
+issued for that user (for example by decoding the ID token of a test login): Authentik's subject mode is
+configurable (hashed user id, username, email, UUID, ...), so it is not necessarily the user's UID. Keycloak: the
+user id.
 
 ### Step-up (sensitive actions)
 
 Some actions, such as creating an API token, need a recent proof of identity (see `users/step_up.py`). OIDC users
-have no usable password, so they are asked to sign in again:
+are asked to sign in again at the provider instead of confirming a password:
+
+- While OIDC is on, `STEP_UP_METHOD` is `oidc_login.step_up.step_up_method`: every non-superuser with an identity
+  under the current `OIDC_PROVIDER_ID` gets the `reauthenticate` method, **even if** the account still has a usable
+  local password (accounts linked by email keep their old password). Confirming that password at
+  `POST /api/current-user/step-up` is refused. Superusers and unlinked users keep the default behavior (password
+  if they have one), because superusers may still use the emergency password route.
 
 - A plain OIDC sign-in does **not** count as step-up, because the provider may have reused its own session.
 - `/user/reauthenticate/` ends the Label Studio session and restarts login with `reauth=1`, which sends
@@ -118,8 +153,11 @@ Redirect URI everywhere: `<HOST>/auth/oidc/callback/`.
    `{"groups": [g.name for g in request.user.ak_groups.all()]}`, and select it in the provider's scopes. Add
    `groups` to `OIDC_SCOPES` if your mapping uses that scope name.
 5. Make sure `email_verified` is emitted (a mapping that returns `{"email_verified": True}` for verified emails), or
-   set `OIDC_ASSUME_EMAIL_VERIFIED=true` if every Authentik user is trusted.
-6. Authentik includes `auth_time` in its ID tokens; confirm it (needed for step-up).
+   set `OIDC_ASSUME_EMAIL_VERIFIED=true` only after turning off self-service email change for users (see "Email
+   verification and account takeover").
+6. Turn on including claims in the ID token on the provider, so `email`, `email_verified`, `groups` and `auth_time`
+   are in the ID token (see "Claims must be in the ID token"). Authentik includes `auth_time`; confirm it (needed for
+   step-up).
 7. Discovery issuer: `OIDC_ISSUER=https://<host>/application/o/<slug>/`
 
 ```
@@ -134,9 +172,10 @@ OIDC_REQUIRED_GROUP=label-studio
 
 1. In your realm, create a **Client**: OpenID Connect, client authentication on (confidential), standard flow on,
    valid redirect URI as above.
-2. Add a **Group Membership** mapper (client scope or dedicated scope) with token claim name `groups`, added to the
-   ID token. Turn off "Full group path" if you prefer plain names; with it on, values look like `/team`, which also
-   matches `OIDC_REQUIRED_GROUP=team` because the leading `/` is ignored.
+2. Add a **Group Membership** mapper (client scope or dedicated scope) with token claim name `groups` and
+   "Add to ID token" on. Check "Add to ID token" on the email and email-verified mappers too. Turn off "Full group
+   path" if you prefer plain names; with it on, values look like `/team`, which also matches
+   `OIDC_REQUIRED_GROUP=team` because the leading `/` is ignored.
 3. Keycloak sends `email_verified` and `auth_time` by default for the standard scopes; confirm `auth_time` is in
    the ID token (needed for step-up).
 4. Discovery issuer: `OIDC_ISSUER=https://<host>/realms/<realm>`
@@ -172,4 +211,6 @@ Run against a real Authentik, then repeat the member/non-member checks against K
 - [ ] An existing superuser is refused auto-link until `manage.py oidc_link_user <email> <sub>` is run.
 - [ ] A step-up protected action (for example creating an API token) asks the SSO user to re-authenticate and
       succeeds after `/user/reauthenticate/`.
+- [ ] An email-linked user who still has a local password is asked to re-authenticate (not to confirm the password).
+- [ ] Setting only `OIDC_ISSUER` makes Label Studio refuse to start.
 - [ ] Member and non-member behave the same against Keycloak.
