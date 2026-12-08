@@ -263,6 +263,7 @@ INSTALLED_APPS = [
     'ml_model_providers',
     'jwt_auth',
     'session_policy',
+    'oidc_login',
 ]
 
 MIDDLEWARE = [
@@ -341,6 +342,20 @@ AUTHENTICATION_BACKENDS = [
     'django.contrib.auth.backends.ModelBackend',
 ]
 USE_USERNAME_FOR_LOGIN = False
+
+# OpenID Connect login (authorization code + PKCE); enabled only when issuer, client id and secret are all set
+OIDC_ISSUER = get_env('OIDC_ISSUER', '')
+OIDC_CLIENT_ID = get_env('OIDC_CLIENT_ID', '')
+OIDC_CLIENT_SECRET = get_env('OIDC_CLIENT_SECRET', '')
+OIDC_PROVIDER_ID = get_env('OIDC_PROVIDER_ID', 'oidc')
+OIDC_PROVIDER_NAME = get_env('OIDC_PROVIDER_NAME', 'SSO')
+OIDC_SCOPES = get_env('OIDC_SCOPES', 'openid profile email')
+OIDC_GROUPS_CLAIM = get_env('OIDC_GROUPS_CLAIM', 'groups')
+OIDC_REQUIRED_GROUP = get_env('OIDC_REQUIRED_GROUP', '')
+OIDC_PASSWORD_URL = get_env('OIDC_PASSWORD_URL', '')
+OIDC_ASSUME_EMAIL_VERIFIED = get_bool_env('OIDC_ASSUME_EMAIL_VERIFIED', False)
+OIDC_LEGACY_LOGIN = get_bool_env('OIDC_LEGACY_LOGIN', False)
+OIDC_ENABLED = bool(OIDC_ISSUER and OIDC_CLIENT_ID and OIDC_CLIENT_SECRET)
 
 DISABLE_SIGNUP_WITHOUT_LINK = get_bool_env('DISABLE_SIGNUP_WITHOUT_LINK', False)
 # Organization invite links stop working this many days after they are issued or reset; 0 disables expiration
