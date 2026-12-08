@@ -33,7 +33,9 @@ class PasswordGuardBackend:
     ) -> None:
         if not settings.OIDC_ENABLED:
             return None
-        if get_config().legacy_login and self._is_superuser(kwargs.get('email') or username):
+        identifiers = [value for value in (username, kwargs.get('email')) if value]
+        # Every identifier must name only superusers: the next backend may look the user up by either one
+        if get_config().legacy_login and identifiers and all(self._is_superuser(value) for value in identifiers):
             return None
         # Same outcome for unknown and denied accounts, so callers cannot tell them apart
         logger.info('Password authentication refused: OIDC login is enabled')

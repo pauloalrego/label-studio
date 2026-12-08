@@ -184,3 +184,36 @@ def test_signup_works_when_oidc_off(oidc_off) -> None:
     )
     assert response.status_code == 302
     assert User.objects.filter(email='new@example.com').exists()
+
+
+def test_guard_checks_every_identifier_given(oidc_on) -> None:
+    """A superuser email in one argument must not admit a password check for a normal account in the other."""
+    oidc_on.OIDC_LEGACY_LOGIN = True
+    superuser = _user(is_staff=True, is_superuser=True, email='root@example.com')
+    normal = _user(email='normal@example.com')
+
+    with pytest.raises(PermissionDenied):
+        PasswordGuardBackend().authenticate(None, username=normal.email, email=superuser.email, password=PASSWORD)
+    with pytest.raises(PermissionDenied):
+        PasswordGuardBackend().authenticate(None, username=superuser.email, email=normal.email, password=PASSWORD)
+    assert authenticate(username=normal.email, email=superuser.email, password=PASSWORD) is None
+    # Both identifiers naming superusers (any case) still pass through to ModelBackend
+    assert PasswordGuardBackend().authenticate(None, username='ROOT@example.com', email=superuser.email) is None
+
+
+def test_api_auth_login_cannot_bypass_oidc(oidc_on) -> None:
+    staff = _user(is_staff=True)
+    client = Client()
+
+    client.post('/api-auth/login/', {'username': staff.email, 'password': PASSWORD, 'next': '/'})
+
+    assert SESSION_KEY not in client.session
+
+
+def test_api_auth_login_works_when_oidc_off(oidc_off) -> None:
+    staff = _user(is_staff=True)
+    client = Client()
+
+    client.post('/api-auth/login/', {'username': staff.email, 'password': PASSWORD, 'next': '/'})
+
+    assert client.session.get(SESSION_KEY) == str(staff.pk)
