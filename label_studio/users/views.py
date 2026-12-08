@@ -52,6 +52,8 @@ logout._dont_enforce_csrf_checks = False
 @enforce_csrf_checks
 def user_signup(request):
     """Sign up page"""
+    if settings.OIDC_ENABLED:
+        raise PermissionDenied()
     user = request.user
     next_page = request.GET.get('next')
     token = request.GET.get('token')
@@ -116,6 +118,8 @@ def user_signup(request):
 @enforce_csrf_checks
 def user_login(request):
     """Login page"""
+    if settings.OIDC_ENABLED and request.method == 'POST':
+        raise PermissionDenied()
     user = request.user
     next_page = request.GET.get('next')
 

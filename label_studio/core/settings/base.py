@@ -338,6 +338,8 @@ ALLOWED_HOSTS = get_env_list('ALLOWED_HOSTS', default=['*'])
 # Auth modules
 AUTH_USER_MODEL = 'users.User'
 AUTHENTICATION_BACKENDS = [
+    # Must stay first: refuses password logins while OIDC is enabled (see oidc_login/backends.py)
+    'oidc_login.backends.PasswordGuardBackend',
     'rules.permissions.ObjectPermissionBackend',
     'django.contrib.auth.backends.ModelBackend',
 ]
