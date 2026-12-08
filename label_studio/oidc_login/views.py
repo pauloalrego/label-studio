@@ -1,0 +1,138 @@
+"""OIDC login routes: start the authorization-code flow and handle the provider callback."""
+
+import logging
+from typing import Optional
+
+from authlib.common.errors import AuthlibBaseError
+from django.conf import settings
+from django.http import Http404, HttpRequest, HttpResponse
+from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.translation import gettext_lazy as _
+from django.views.decorators.http import require_GET
+from joserfc.errors import JoseError
+from oidc_login.client import get_client
+from oidc_login.config import get_config
+from oidc_login.resolver import LoginRefused, resolve_user
+from organizations.models import Organization
+from requests import RequestException
+from users.functions import login
+from users.models import User
+
+logger = logging.getLogger(__name__)
+
+NEXT_SESSION_KEY = 'oidc_next'
+PROVIDER_ERROR = 'provider_error'
+LOGIN_BACKEND = 'django.contrib.auth.backends.ModelBackend'
+
+# authlib raises OAuthError (and subclasses such as MismatchingStateError) for protocol failures, joserfc errors
+# for a bad ID-token signature, and requests errors when the provider cannot be reached.
+_PROVIDER_FAILURES = (AuthlibBaseError, JoseError, RequestException)
+
+REFUSAL_MESSAGES = {
+    'not_in_group': _('Your account is not a member of the group allowed to use Label Studio.'),
+    'missing_subject': _('The sign-in provider did not return an account identifier.'),
+    'missing_email': _('The sign-in provider did not return an email address for your account.'),
+    'unverified_email': _(
+        'An account with your email already exists, but the provider did not confirm your email. '
+        'Ask an administrator to link your account.'
+    ),
+    'privileged_account': _(
+        'An administrator account with your email already exists and cannot be linked automatically. '
+        'Ask an administrator to link your account.'
+    ),
+    'identity_conflict': _('Your account is already linked to a different identity. Ask an administrator for help.'),
+    'inactive': _('Your account is disabled. Ask an administrator for help.'),
+    'no_organization': _('Your account could not be added to an organization. Ask an administrator for help.'),
+    PROVIDER_ERROR: _('We could not complete the sign-in with your provider. Please try again.'),
+}
+GENERIC_MESSAGE = REFUSAL_MESSAGES[PROVIDER_ERROR]
+
+
+def _ensure_enabled() -> None:
+    if not settings.OIDC_ENABLED:
+        raise Http404()
+
+
+def _safe_next(request: HttpRequest, next_url: Optional[str]) -> str:
+    if next_url and url_has_allowed_host_and_scheme(
+        url=next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return next_url
+    return reverse('main')
+
+
+def _callback_uri(request: HttpRequest) -> str:
+    path = reverse('oidc-callback')
+    if settings.HOSTNAME:
+        return settings.HOSTNAME.rstrip('/') + path
+    return request.build_absolute_uri(path)
+
+
+def render_refusal(request: HttpRequest, code: str) -> HttpResponse:
+    """Render the 403 page explaining why the OIDC login was refused."""
+    logger.warning('OIDC login refused: code=%s', code)
+    message = REFUSAL_MESSAGES.get(code, GENERIC_MESSAGE)
+    context = {'message': message, 'provider_name': settings.OIDC_PROVIDER_NAME}
+    return render(request, 'oidc_login/refused.html', context, status=403)
+
+
+@require_GET
+def oidc_start(request: HttpRequest) -> HttpResponse:
+    """Redirect to the provider; authlib keeps state, nonce and the PKCE verifier in the session."""
+    _ensure_enabled()
+    next_url = _safe_next(request, request.GET.get('next'))
+    if request.user.is_authenticated:
+        return redirect(next_url)
+
+    request.session[NEXT_SESSION_KEY] = next_url
+    try:
+        return get_client().authorize_redirect(request, _callback_uri(request))
+    except _PROVIDER_FAILURES as exc:
+        logger.warning('OIDC: could not start the login: %s', type(exc).__name__)
+        return render_refusal(request, PROVIDER_ERROR)
+
+
+@require_GET
+def oidc_callback(request: HttpRequest) -> HttpResponse:
+    """Validate the provider response, resolve the local user and open a session."""
+    _ensure_enabled()
+    next_url = _safe_next(request, request.session.pop(NEXT_SESSION_KEY, None))
+
+    provider_error = request.GET.get('error')
+    if provider_error:
+        logger.warning('OIDC: provider returned error=%r', provider_error[:64])
+        return render_refusal(request, PROVIDER_ERROR)
+
+    try:
+        token = get_client().authorize_access_token(request)
+    except _PROVIDER_FAILURES as exc:
+        logger.warning('OIDC: token exchange or ID token validation failed: %s', type(exc).__name__)
+        return render_refusal(request, PROVIDER_ERROR)
+
+    claims = token.get('userinfo')
+    if not claims:
+        logger.warning('OIDC: token response carried no validated ID token claims')
+        return render_refusal(request, PROVIDER_ERROR)
+
+    try:
+        user = resolve_user(claims, get_config())
+        _ensure_active_organization(user)
+    except LoginRefused as exc:
+        return render_refusal(request, exc.code)
+
+    login(request, user, backend=LOGIN_BACKEND)
+    return redirect(next_url)
+
+
+def _ensure_active_organization(user: User) -> None:
+    """Mirror `user_login`: a returning user without an active organization gets their membership's one."""
+    if user.active_organization_id:
+        return
+    try:
+        organization = Organization.find_by_user(user)
+    except ValueError:
+        raise LoginRefused('no_organization') from None
+    user.active_organization_id = organization.pk
+    user.save(update_fields=['active_organization'])
