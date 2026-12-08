@@ -6,7 +6,8 @@ from typing import Any, Mapping
 logger = logging.getLogger(__name__)
 
 
-def _normalize_group(value: Any) -> str:
+def normalize_group(value: Any) -> str:
+    """Group name as compared: surrounding whitespace and a leading '/' (Keycloak group paths) removed."""
     return str(value).strip().lstrip('/')
 
 
@@ -15,14 +16,14 @@ def has_required_group(claims: Mapping[str, Any], claim_name: str, required: str
 
     Matching is exact (never substring); a leading '/' is ignored on both sides.
     """
-    wanted = _normalize_group(required)
+    wanted = normalize_group(required)
     if not wanted:
         return True
     value = claims.get(claim_name)
     if not value:
         return False
     values = [value] if isinstance(value, str) else list(value) if isinstance(value, (list, tuple, set)) else []
-    return wanted in {_normalize_group(v) for v in values}
+    return wanted in {normalize_group(v) for v in values}
 
 
 def email_is_verified(claims: Mapping[str, Any], assume_verified: bool) -> bool:
