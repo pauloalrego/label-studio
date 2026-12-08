@@ -267,3 +267,11 @@ def test_login_refused_carries_code():
     exc = LoginRefused('inactive')
     assert exc.code == 'inactive'
     assert resolver.LoginRefused is LoginRefused
+
+
+def test_rule6_race_on_link_maps_to_identity_conflict():
+    """Two concurrent first logins for one user: the unique (user, provider) constraint makes the loser refuse."""
+    UserFactory(email='alice@example.com')
+    with mock.patch.object(OidcIdentity.objects, 'create', side_effect=IntegrityError('oidc_identity_user_provider')):
+        assert _refused(_claims()) == 'identity_conflict'
+    assert OidcIdentity.objects.count() == 0

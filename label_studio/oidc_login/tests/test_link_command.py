@@ -1,6 +1,9 @@
+from unittest import mock
+
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import IntegrityError
 from oidc_login.config import get_config
 from oidc_login.models import OidcIdentity
 from oidc_login.resolver import resolve_user
@@ -69,3 +72,13 @@ def test_email_lookup_is_case_insensitive():
     call_command('oidc_link_user', 'ALICE@Example.COM', 'sub-1')
 
     assert OidcIdentity.objects.filter(user=user, subject='sub-1').exists()
+
+
+def test_integrity_error_on_link_maps_to_command_error():
+    """A concurrent link of the same user (unique user+provider) surfaces as CommandError, not a traceback."""
+    user = UserFactory(email='alice@example.com')
+
+    with mock.patch.object(OidcIdentity.objects, 'create', side_effect=IntegrityError('oidc_identity_user_provider')):
+        with pytest.raises(CommandError, match='identity conflict'):
+            call_command('oidc_link_user', 'alice@example.com', 'sub-1')
+    assert not OidcIdentity.objects.filter(user=user).exists()

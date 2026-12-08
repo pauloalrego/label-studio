@@ -13,6 +13,8 @@ class OidcIdentity(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=['provider_id', 'subject'], name='oidc_identity_provider_subject_uniq'),
+            # Rule 6 checks this before linking; the constraint closes the race between two concurrent links
+            models.UniqueConstraint(fields=['user', 'provider_id'], name='oidc_identity_user_provider_uniq'),
         ]
 
     def __str__(self) -> str:

@@ -43,7 +43,11 @@ class Migration(migrations.Migration):
                     models.UniqueConstraint(
                         fields=("provider_id", "subject"),
                         name="oidc_identity_provider_subject_uniq",
-                    )
+                    ),
+                    models.UniqueConstraint(
+                        fields=("user", "provider_id"),
+                        name="oidc_identity_user_provider_uniq",
+                    ),
                 ],
             },
         ),

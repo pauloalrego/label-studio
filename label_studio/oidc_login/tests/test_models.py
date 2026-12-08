@@ -26,3 +26,12 @@ def test_deleting_user_deletes_identities():
     OidcIdentity.objects.create(user=user, provider_id='oidc', subject='abc')
     user.delete()
     assert OidcIdentity.objects.count() == 0
+
+
+def test_user_has_at_most_one_identity_per_provider():
+    user = UserFactory()
+    OidcIdentity.objects.create(user=user, provider_id='oidc', subject='abc')
+    with pytest.raises(IntegrityError):
+        with transaction.atomic():
+            OidcIdentity.objects.create(user=user, provider_id='oidc', subject='def')
+    assert user.oidc_identities.count() == 1
