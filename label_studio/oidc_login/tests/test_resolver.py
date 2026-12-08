@@ -284,4 +284,3 @@ def test_data_error_on_create_is_refused_and_leaves_no_rows():
         assert _refused(_claims(email='bob@example.com', sub='sub-bob')) == 'invalid_profile'
     assert User.objects.count() == users_before
     assert OidcIdentity.objects.count() == 0
-
