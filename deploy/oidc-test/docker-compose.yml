@@ -1,0 +1,111 @@
+# Local test stack: Label Studio (OIDC on) + a throwaway Authentik, all in Docker.
+# Run from the repository root:
+#   docker compose -f docker-compose.yml -f deploy/oidc-test/docker-compose.yml up --build
+# Everything here is a dummy test value. Never reuse these secrets anywhere real.
+#
+# URLs: Label Studio http://localhost:8080 | Authentik http://authentik.localhost:9000
+# The Authentik host name is the same for the browser and for the Label Studio
+# container (network alias below), so the issuer in the ID token matches discovery.
+
+services:
+  migrate:
+    build: .
+    image: label-studio-oidc:dev
+    command: label-studio-migrate
+    depends_on: [db]
+    environment: &ls_db
+      - DJANGO_DB=default
+      - POSTGRE_NAME=postgres
+      - POSTGRE_USER=postgres
+      - POSTGRE_PASSWORD=
+      - POSTGRE_PORT=5432
+      - POSTGRE_HOST=db
+    volumes:
+      - ./mydata:/label-studio/data:rw
+
+  app:
+    image: label-studio-oidc:dev
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      authentik-server:
+        condition: service_healthy
+    environment:
+      - DJANGO_DB=default
+      - POSTGRE_NAME=postgres
+      - POSTGRE_USER=postgres
+      - POSTGRE_PASSWORD=
+      - POSTGRE_PORT=5432
+      - POSTGRE_HOST=db
+      - LABEL_STUDIO_HOST=http://localhost:8080
+      - OIDC_ISSUER=http://authentik.localhost:9000/application/o/label-studio/
+      - OIDC_CLIENT_ID=label-studio
+      - OIDC_CLIENT_SECRET=test-only-client-secret-change-me
+      - OIDC_PROVIDER_NAME=Authentik
+      - OIDC_REQUIRED_GROUP=label-studio
+      - OIDC_LEGACY_LOGIN=true
+      - OIDC_ASSUME_EMAIL_VERIFIED=${OIDC_ASSUME_EMAIL_VERIFIED:-false}
+      - LOG_LEVEL=INFO
+
+  nginx:
+    image: label-studio-oidc:dev
+    environment:
+      - LABEL_STUDIO_HOST=http://localhost:8080
+
+  authentik-db:
+    image: docker.io/library/postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: authentik-test-only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d authentik -U authentik"]
+      interval: 5s
+      retries: 10
+    volumes:
+      - authentik-db:/var/lib/postgresql/data
+
+  authentik-server:
+    image: ghcr.io/goauthentik/server:${AUTHENTIK_TAG:-2026.11.0}
+    command: server
+    restart: unless-stopped
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+    environment: &ak_env
+      AUTHENTIK_POSTGRESQL__HOST: authentik-db
+      AUTHENTIK_POSTGRESQL__NAME: authentik
+      AUTHENTIK_POSTGRESQL__USER: authentik
+      AUTHENTIK_POSTGRESQL__PASSWORD: authentik-test-only
+      AUTHENTIK_SECRET_KEY: test-only-secret-key-0123456789abcdef0123456789abcdef
+      AUTHENTIK_BOOTSTRAP_PASSWORD: admin-test-only
+      AUTHENTIK_BOOTSTRAP_EMAIL: admin@example.test
+      AUTHENTIK_WEB__BASE_URL: http://authentik.localhost:9000
+      AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
+      AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+    ports:
+      - "9000:9000"
+    healthcheck:
+      test: ["CMD", "ak", "healthcheck"]
+      interval: 10s
+      retries: 30
+      start_period: 30s
+    networks:
+      default:
+        aliases:
+          - authentik.localhost
+
+  authentik-worker:
+    image: ghcr.io/goauthentik/server:${AUTHENTIK_TAG:-2026.11.0}
+    command: worker
+    restart: unless-stopped
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+    environment: *ak_env
+    volumes:
+      - ./deploy/oidc-test/blueprints:/blueprints/custom:ro
+
+volumes:
+  authentik-db:

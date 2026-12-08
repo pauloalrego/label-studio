@@ -1,0 +1,14 @@
+{% extends 'simple.html' %}
+{% load static %}
+
+{% block head %}
+  <link rel="stylesheet" href="{{ settings.HOSTNAME }}{% static 'css/login.css' %}"/>
+{% endblock %}
+
+{% block content %}
+<div class="login_page">
+  <h1>{% blocktrans %}Sign-in with {{ provider_name }} was refused{% endblocktrans %}</h1>
+  <p id="oidc-refusal-message">{{ message }}</p>
+  <p><a href="{{ settings.HOSTNAME }}{% url 'oidc-start' %}">{% trans 'Try again' %}</a></p>
+</div>
+{% endblock %}

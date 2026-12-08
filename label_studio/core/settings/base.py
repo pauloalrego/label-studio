@@ -263,6 +263,7 @@ INSTALLED_APPS = [
     'ml_model_providers',
     'jwt_auth',
     'session_policy',
+    'oidc_login',
 ]
 
 MIDDLEWARE = [
@@ -337,10 +338,26 @@ ALLOWED_HOSTS = get_env_list('ALLOWED_HOSTS', default=['*'])
 # Auth modules
 AUTH_USER_MODEL = 'users.User'
 AUTHENTICATION_BACKENDS = [
+    # Must stay first: refuses password logins while OIDC is enabled (see oidc_login/backends.py)
+    'oidc_login.backends.PasswordGuardBackend',
     'rules.permissions.ObjectPermissionBackend',
     'django.contrib.auth.backends.ModelBackend',
 ]
 USE_USERNAME_FOR_LOGIN = False
+
+# OpenID Connect login (authorization code + PKCE); enabled only when issuer, client id and secret are all set
+OIDC_ISSUER = get_env('OIDC_ISSUER', '')
+OIDC_CLIENT_ID = get_env('OIDC_CLIENT_ID', '')
+OIDC_CLIENT_SECRET = get_env('OIDC_CLIENT_SECRET', '')
+OIDC_PROVIDER_ID = get_env('OIDC_PROVIDER_ID', 'oidc')
+OIDC_PROVIDER_NAME = get_env('OIDC_PROVIDER_NAME', 'SSO')
+OIDC_SCOPES = get_env('OIDC_SCOPES', 'openid profile email')
+OIDC_GROUPS_CLAIM = get_env('OIDC_GROUPS_CLAIM', 'groups')
+OIDC_REQUIRED_GROUP = get_env('OIDC_REQUIRED_GROUP', '')
+OIDC_PASSWORD_URL = get_env('OIDC_PASSWORD_URL', '')
+OIDC_ASSUME_EMAIL_VERIFIED = get_bool_env('OIDC_ASSUME_EMAIL_VERIFIED', False)
+OIDC_LEGACY_LOGIN = get_bool_env('OIDC_LEGACY_LOGIN', False)
+OIDC_ENABLED = bool(OIDC_ISSUER and OIDC_CLIENT_ID and OIDC_CLIENT_SECRET)
 
 DISABLE_SIGNUP_WITHOUT_LINK = get_bool_env('DISABLE_SIGNUP_WITHOUT_LINK', False)
 # Organization invite links stop working this many days after they are issued or reset; 0 disables expiration
@@ -810,6 +827,9 @@ USER_SERIALIZER_UPDATE = 'users.serializers.BaseUserSerializerUpdate'
 # credential and privilege actions on a cookie session, and the per-edition hooks
 STEP_UP_MAX_AGE_SECONDS = int(get_env('STEP_UP_MAX_AGE_SECONDS', 300))
 STEP_UP_METHOD = 'users.step_up.step_up_method'
+if OIDC_ENABLED:
+    # Users linked to the provider step up by signing in there again, never with a stale local password
+    STEP_UP_METHOD = 'oidc_login.step_up.step_up_method'
 STEP_UP_CHECK_PASSWORD = 'users.step_up.check_password'
 STEP_UP_REAUTHENTICATE_URL = 'users.step_up.reauthenticate_url'
 ANNOTATOR_REVIEWER_FIREWALL = 'users.firewall.AnnotatorReviewerFirewall'

@@ -52,6 +52,8 @@ logout._dont_enforce_csrf_checks = False
 @enforce_csrf_checks
 def user_signup(request):
     """Sign up page"""
+    if settings.OIDC_ENABLED:
+        raise PermissionDenied()
     user = request.user
     next_page = request.GET.get('next')
     token = request.GET.get('token')
@@ -116,6 +118,8 @@ def user_signup(request):
 @enforce_csrf_checks
 def user_login(request):
     """Login page"""
+    if settings.OIDC_ENABLED and request.method == 'POST':
+        raise PermissionDenied()
     user = request.user
     next_page = request.GET.get('next')
 
@@ -158,7 +162,11 @@ def user_reauthenticate(request):
     if not url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
         next_url = '/'
     auth.logout(request)
-    return redirect(f'{reverse("user-login")}?next={quote(next_url)}')
+    login_url = f'{reverse("user-login")}?next={quote(next_url)}'
+    if settings.OIDC_ENABLED:
+        # reauth=1 lets the OIDC login ask the IdP to check credentials again
+        login_url += '&reauth=1'
+    return redirect(login_url)
 
 
 @login_required
