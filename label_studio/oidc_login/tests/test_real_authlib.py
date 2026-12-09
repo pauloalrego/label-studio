@@ -4,6 +4,7 @@ The ID token is signed in the test with a freshly generated RSA key, so state, n
 audience and expiry are all checked by authlib/joserfc exactly as in production.
 """
 
+import logging
 import time
 from typing import Any, Dict, Iterator, Optional
 from urllib.parse import parse_qs, urlparse
@@ -52,6 +53,12 @@ def oidc_settings(settings):
     settings.OIDC_ASSUME_EMAIL_VERIFIED = False
     settings.OIDC_SCOPES = 'openid profile email'
     return settings
+
+
+@pytest.fixture(autouse=True)
+def capture_oidc_warnings(caplog: pytest.LogCaptureFixture) -> None:
+    """CI runs with LOG_LEVEL=ERROR, which hides the warnings these tests assert on."""
+    caplog.set_level(logging.WARNING, logger='oidc_login')
 
 
 @pytest.fixture(autouse=True)
